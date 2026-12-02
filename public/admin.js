@@ -7,6 +7,7 @@ const selectors = {
   "setWorkspaceMember": "0xed272688",
   "inviteCurator": "0x69e689e3",
   "allocateReserve": "0x689cd240",
+  "fundRegistryReserve": "0x56f548e4",
   "reserveMilestone": "0x7e6b5dd1",
   "acceptMilestone": "0x6664ea74",
   "attestGraduation": "0x4921586a",
@@ -14,6 +15,8 @@ const selectors = {
 };
 
 const house = '0x6736d2eA9807297F0e56967361B9410854B86a5f';
+const vault = '0xee2F4Bec5B15C3Ed45fE51d5854c38991C83F706';
+const deployedRegistry = '0x42c707149d48a4203febe2e6c98b13f2740f5496';
 const network = '0x2105';
 const addressPattern = /^0x[0-9a-f]{40}$/i;
 const byId = id => document.getElementById(id);
@@ -32,6 +35,7 @@ const definitions = {
   acceptSeed: ['Accept Seed', seed],
   setWorkspaceMember: ['Set workspace membership', seed, ['Member address', 'address'], ['Access', 'bool']],
   inviteCurator: ['Set curator invitation', seed, ['Curator address', 'address'], ['Stake (smallest EVO units, 0 revokes)', 'uint']],
+  fundRegistryReserve: ['Fund Registry from AutonomousOpsVault', ['Amount (whole EVO, enter 1 for a test)', 'evo']],
   allocateReserve: ['Allocate global reserve', seed, amount],
   reserveMilestone: ['Reserve milestone', seed, milestone, ['Recipient address', 'address'], amount],
   acceptMilestone: ['Approve and pay milestone', seed, milestone],
@@ -82,7 +86,7 @@ function showFields() {
     field.required = true;
     field.autocomplete = 'off';
     field.spellcheck = false;
-    if (type === 'uint') field.inputMode = 'numeric';
+    if (type === 'uint' || type === 'evo') field.inputMode = 'numeric';
     if (type === 'bool') {
       field.add(new Option('Allow', 'true'));
       field.add(new Option('Revoke', 'false'));
@@ -151,14 +155,26 @@ byId('action-form').addEventListener('submit', async event => {
   controls.disabled = true;
   txStatus.textContent = 'Checking transaction…';
   try {
-    let args = fields.map(([, type], index) => encode(values.get(String(index)).trim(), type));
+    let destination = address;
+    let args;
+    if (action === 'fundRegistryReserve') {
+      if (address.toLowerCase() !== deployedRegistry) throw new Error('Verify the deployed Crucible Registry to fund it from the vault.');
+      const wholeEvo = values.get('0').trim();
+      if (!/^[0-9]{1,60}$/.test(wholeEvo) || BigInt(wholeEvo) === 0n) {
+        throw new Error('Enter a positive whole EVO amount.');
+      }
+      destination = vault;
+      args = [encode(address, 'address'), encode((BigInt(wholeEvo) * 10n ** 18n).toString(), 'uint')];
+    } else {
+      args = fields.map(([, type], index) => encode(values.get(String(index)).trim(), type));
+    }
     if (action === 'attestGraduation') {
       const digest = await request('eth_call', [{to: address, data: selectors.graduationConfigurationHash + args.slice(1).join('')}, 'latest']);
       args = [args[0], encode(digest, 'bytes32')];
     }
     await checkWallet();
     await verifyRoles(address);
-    const transaction = {from: house, to: address, data: selectors[action] + args.join('')};
+    const transaction = {from: house, to: destination, data: selectors[action] + args.join('')};
     await request('eth_call', [transaction, 'latest']);
     if (attempt !== verificationAttempt) throw new Error('Wallet or Registry changed. Verify again.');
     txStatus.textContent = 'Review the transaction in your wallet.';
